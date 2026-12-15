@@ -1,29 +1,33 @@
-# Dots
+## TeleWorker AI ⚡
 
-Dots is a personal Telegram assistant inspired by ChatGPT. It uses an OpenRouter-hosted language model to answer messages, manage tasks and reminders, search the web, and offer contextual inline buttons.
+Your serverless, edge-hosted personal assistant inside Telegram.
+Powered by Cloudflare Workers and OpenRouter, TeleWorker AI brings ChatGPT-style conversations, persistent memory, real-time web search, and smart scheduled reminders directly to your Telegram chat—with zero servers to manage.
 
-## Features
+## ✨ What It Can Do
 
-- Chat with Dots through a Telegram bot.
-- Create tasks with or without a reminder.
-- Receive reminders scheduled with Cloudflare Durable Object alarms.
-- Mark tasks complete or snooze a reminder from Telegram inline buttons.
-- Search the web with Tavily when configured.
-- Keep conversation history in Cloudflare Workers KV.
+- Natural AI Chat: Conversational responses and tool-calling powered by any OpenRouter-hosted LLM.
+- Smart Tasks & Reminders: Create standalone tasks or schedule exact-time reminders backed by Cloudflare Durable Object alarms.
+- One-Tap Actions: Mark tasks complete or snooze reminders right inside Telegram using contextual inline buttons.
+- Live Web Search: Pull fresh answers from the web via Tavily whenever needed.
+- Persistent Memory: Maintains context across conversations using Cloudflare Workers KV.
 
-## How it works
-
+## 🏗️ Architecture
 ```text
+
 Telegram
-   │ webhook updates and button callbacks
+   │ webhook updates & inline button callbacks
    ▼
-Cloudflare Worker ───── OpenRouter (chat and tool selection)
+Cloudflare Worker ─────► OpenRouter (LLM & tool selection)
    │
-   ├── Workers KV: conversation history
-   └── ReminderScheduler Durable Object: tasks, reminders, callback state, alarms
+   ├── Workers KV ──────────► Conversation history
+   └── Durable Object ──────► Tasks, state & scheduled alarms
                                   │
-                                  └── Telegram Bot API: reminder delivery
+                                  └──► Telegram Bot API (reminder delivery)
+Use code with caution.
+
+
 ```
+
 
 The Worker accepts Telegram updates at `/`. It checks the webhook secret and configured chat ID before passing text to the assistant. The assistant can invoke tools for task management, reminders, web search, and inline buttons.
 
