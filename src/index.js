@@ -1,10 +1,43 @@
 import { handleChat } from "./agent.js";
-import { sendTelegram } from "./telegram.js";
+import { createReminderService } from "./reminder-service.js";
+import { ReminderScheduler } from "./reminders.js";
+import { answerTelegramCallback, sendTelegram } from "./telegram.js";
+
+export { ReminderScheduler };
 
 function missingBindings(env, names) {
   const missing = names.filter((name) => !env[name]);
   if (!env.DOT_MEMORY) missing.push("DOT_MEMORY");
   return missing;
+}
+
+async function handleCallbackQuery(callback, env) {
+  if (!env.REMINDER_SCHEDULER) {
+    await answerTelegramCallback(env, callback.id, "Buttons are temporarily unavailable");
+    return new Response("OK");
+  }
+
+  const chatId = callback.message?.chat?.id;
+  if (String(chatId) !== env.MY_CHAT_ID || typeof callback.data !== "string") {
+    await answerTelegramCallback(env, callback.id, "This button is not available");
+    return new Response("OK");
+  }
+
+  const reminders = createReminderService(env, chatId);
+  try {
+    const result = await reminders.handleButton(callback.data);
+    if (result.action === "quick_reply") {
+      await answerTelegramCallback(env, callback.id);
+      const reply = await handleChat(env, result.text, reminders);
+      await sendTelegram(env, chatId, reply.text, reply.replyMarkup);
+    } else {
+      await answerTelegramCallback(env, callback.id, result.message || "Done");
+    }
+    return new Response("OK");
+  } catch (error) {
+    await answerTelegramCallback(env, callback.id, "This button is no longer available");
+    throw error;
+  }
 }
 
 export default {
@@ -44,6 +77,18 @@ export default {
       return new Response("Invalid Telegram update", { status: 400 });
     }
 
+    if (update.callback_query) {
+      try {
+        return await handleCallbackQuery(update.callback_query, env);
+      } catch (error) {
+        console.error(
+          "Telegram button processing failed:",
+          error instanceof Error ? error.message : "Unknown error"
+        );
+        return new Response("Internal Server Error", { status: 500 });
+      }
+    }
+
     const msg = update.message;
 
     if (typeof msg?.text !== "string" || msg.chat?.id == null) {
@@ -52,9 +97,14 @@ export default {
 
     try {
       if (String(msg.chat.id) !== env.MY_CHAT_ID) return new Response("OK");
+      if (!env.REMINDER_SCHEDULER) {
+        console.error("Worker configuration is incomplete: REMINDER_SCHEDULER");
+        return new Response("Service Unavailable", { status: 503 });
+      }
 
-      const reply = await handleChat(env, msg.text);
-      await sendTelegram(env, msg.chat.id, reply);
+      const reminders = createReminderService(env, msg.chat.id);
+      const reply = await handleChat(env, msg.text, reminders);
+      await sendTelegram(env, msg.chat.id, reply.text, reply.replyMarkup);
       return new Response("OK");
     } catch (error) {
       console.error(
@@ -62,29 +112,6 @@ export default {
         error instanceof Error ? error.message : "Unknown error"
       );
       return new Response("Internal Server Error", { status: 500 });
-    }
-  },
-
-  async scheduled(_event, env) {
-    const missing = missingBindings(env, ["MY_CHAT_ID", "TELEGRAM_BOT_TOKEN"]);
-    if (missing.length) {
-      throw new Error(`Worker configuration is incomplete: ${missing.join(", ")}`);
-    }
-
-    const tasks = JSON.parse((await env.DOT_MEMORY.get("tasks")) || "[]");
-    const now = Date.now();
-    let updated = false;
-
-    for (const task of tasks) {
-      if (task.status === "pending" && now >= task.dueTimestamp) {
-        await sendTelegram(env, env.MY_CHAT_ID, `🔵 Dot Reminder:\n${task.title}`);
-        task.status = "sent";
-        updated = true;
-      }
-    }
-
-    if (updated) {
-      await env.DOT_MEMORY.put("tasks", JSON.stringify(tasks));
     }
   }
 };

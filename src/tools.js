@@ -2,6 +2,51 @@ export const TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "offer_inline_buttons",
+      description: "Offer up to four useful contextual Telegram inline buttons when they make the reply easier to act on. Choose button labels and actions based on the conversation. Quick replies send their text back to Dot. Task actions only work on current open task IDs; snooze is only for tasks with reminders.",
+      parameters: {
+        type: "object",
+        properties: {
+          buttons: {
+            type: "array",
+            minItems: 1,
+            maxItems: 4,
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string", description: "Short label shown on the button" },
+                action: {
+                  type: "string",
+                  enum: ["quick_reply", "complete_task", "snooze_10m"]
+                },
+                text: { type: "string", description: "Text sent to Dot for a quick reply" },
+                taskId: { type: "string", description: "ID of an open task from the current task list" }
+              },
+              required: ["label", "action"]
+            }
+          }
+        },
+        required: ["buttons"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "add_task",
+      description: "Create a task without scheduling a reminder when the user asks to remember or track something but gives no reminder time.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "What the user needs to do" }
+        },
+        required: ["title"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
       name: "add_reminder",
       description: "ONLY call this when the user explicitly asks to create a NEW reminder or task.",
       parameters: {
@@ -24,8 +69,8 @@ export const TOOL_DEFINITIONS = [
         properties: {
           task_ids: {
             type: "array",
-            items: { type: "number" },
-            description: "Task IDs to mark done, or empty array [] to mark ALL open/sent tasks done."
+            items: { type: "string" },
+            description: "Task IDs to mark done, or empty array [] to mark ALL open tasks done."
           }
         },
         required: ["task_ids"]
@@ -48,7 +93,7 @@ export const TOOL_DEFINITIONS = [
   }
 ];
 
-export async function executeTool(call, env, tasks) {
+export async function executeTool(call, env, reminders) {
   if (typeof call?.function?.name !== "string" || typeof call.function.arguments !== "string") {
     throw new Error("Invalid tool call");
   }
@@ -59,39 +104,34 @@ export async function executeTool(call, env, tasks) {
   }
 
   switch (call.function.name) {
+    case "offer_inline_buttons": {
+      return await reminders.createButtons(args.buttons);
+    }
+
+    case "add_task": {
+      if (typeof args.title !== "string" || !args.title.trim()) {
+        throw new Error("add_task requires a non-empty title");
+      }
+
+      return await reminders.addTask(args.title.trim());
+    }
+
     case "add_reminder": {
       if (typeof args.title !== "string" || !args.title.trim()) {
         throw new Error("add_reminder requires a non-empty title");
       }
-      const dueTimestamp = Date.parse(args.due_iso);
-      if (!Number.isFinite(dueTimestamp)) {
+      if (typeof args.due_iso !== "string" || !Number.isFinite(Date.parse(args.due_iso))) {
         throw new Error("add_reminder requires a valid due_iso date");
       }
 
-      tasks.push({
-        id: Date.now() + Math.floor(Math.random() * 1000),
-        title: args.title.trim(),
-        dueIso: args.due_iso,
-        dueTimestamp,
-        status: "pending"
-      });
-      await env.DOT_MEMORY.put("tasks", JSON.stringify(tasks));
-      return { status: "saved", title: args.title.trim(), due_iso: args.due_iso };
+      return await reminders.addReminder(args.title.trim(), args.due_iso);
     }
 
     case "complete_tasks": {
-      if (!Array.isArray(args.task_ids) || !args.task_ids.every(Number.isFinite)) {
-        throw new Error("complete_tasks requires an array of numeric task IDs");
+      if (!Array.isArray(args.task_ids) || !args.task_ids.every((id) => typeof id === "string" && id)) {
+        throw new Error("complete_tasks requires an array of task IDs");
       }
-      let count = 0;
-      for (const task of tasks) {
-        if (task.status !== "done" && (args.task_ids.length === 0 || args.task_ids.includes(task.id))) {
-          task.status = "done";
-          count++;
-        }
-      }
-      await env.DOT_MEMORY.put("tasks", JSON.stringify(tasks));
-      return { status: "completed", count };
+      return await reminders.completeTasks(args.task_ids);
     }
 
     case "web_search": {

@@ -17,11 +17,20 @@
 			"remote": true,
 		},
 	],
-	"triggers": {
-		"crons": [
-			"*/2 * * * *"
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "REMINDER_SCHEDULER",
+				"class_name": "ReminderScheduler",
+			},
 		],
 	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["ReminderScheduler"],
+		},
+	],
 	// "upload_source_maps": true
 	/**
 	 * Smart Placement
