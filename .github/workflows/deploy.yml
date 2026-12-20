@@ -1,0 +1,65 @@
+name: CI/CD - TeleWorker AI
+
+on:
+  push:
+    branches: [ main ]             # Runs CI + CD when code merges to main
+  pull_request:
+    branches: [ main ]             # Runs CI only on Pull Requests
+
+# Prevent overlapping deployments on main while letting old PR runs cancel
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # JOB 1: Continuous Integration (Runs on both PRs and main)
+  ci-checks:
+    name: Lint, Dry-Run & Test
+    runs-on: ubuntu-latest
+    env:                                                # <-- Add this block!
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies cleanly
+        run: npm ci
+
+      - name: Run unit tests (if present)
+        run: npm test --if-present
+
+      - name: Validate Worker bundle (Dry Run)
+        run: npx wrangler deploy --dry-run
+
+  # JOB 2: Continuous Deployment (Runs ONLY on push to main, AFTER ci-checks passes)
+  deploy-worker:
+    name: Deploy to Cloudflare Edge
+    needs: ci-checks
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production        # Links to GitHub Environment protection rules
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies cleanly
+        run: npm ci
+
+      - name: Deploy Worker via Wrangler Action
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
